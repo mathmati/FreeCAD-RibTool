@@ -1,0 +1,17 @@
+[ ok   1] fixture: U-bracket base is a single valid solid of 56000 mm3
+[ ok   2] rib: floating line profile fuses into a single valid solid
+[ ok   3] rib: volume grows by span x height x thickness (80 x 15 x 4)
+[ ok   4] rib: touches both walls and sits on the plate (bbox extrema)
+[ ok   5] symmetric: thickness is centred on the profile plane (y 18..22)
+[ ok   6] front: one-sided thickness lands on the +normal side only (y 20..24)
+[ ok   7] back: one-sided thickness lands on the -normal side only (y 16..20)
+[ ok   8] rib: ends already touching the walls give the same result
+[ ok   9] rib: L-shaped two-edge profile extends both ends to the body
+[ ok  10] guard: a closed profile is refused with the 'open wire' message
+[ ok  11] guard: a non-planar profile is refused with the 'planar' message
+[ ok  12] guard: a profile missing the body is refused
+[ ok  13] guard: zero and negative thickness are refused
+[ ok  14] parametric: Rib feature recomputes and follows Thickness changes
+----------------------------------------------------------------
+14/14 checks pass
+SYSTEM_EXIT code=0

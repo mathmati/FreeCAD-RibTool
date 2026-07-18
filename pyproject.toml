@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "freecad-ribtool"
+version = "0.1.0"
+description = "SolidWorks-style draw-a-line-get-a-wall ribs for FreeCAD."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["freecad*"]
