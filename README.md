@@ -78,9 +78,11 @@ instead of building a partial wall.
 
 The geometry is plain OCC/Part boolean work, all in the profile plane
 P: section the body with P to get its cross-section S; extend both
-profile ends past the body bounding box and require each extension ray
-to hit the body; close the extended profile into a face on each side of
-the profile, clip it to the bounding-box rectangle, and keep the side
+profile ends until each end ray hits body material, stopping just
+inside the first material it meets (a miss at either end is a refusal);
+close the extended profile into a face on each side of the profile,
+clip it to the clip rectangle (the body bounding box grown to cover the
+profile), and keep the side
 whose clip overlaps more body material (that is the side the rib grows
 toward); subtract S, which leaves the void between the profile and the
 body, bounded on all other sides by the body; extrude that region by
@@ -108,7 +110,11 @@ headless:
   parametric `Part::FeaturePython` Rib recomputes and its volume
   follows a Thickness edit from 4 to 6 mm. **14/14 checks pass** on
   FreeCAD 1.1.1 (1.1.1R20260414), bundled Python 3.11.14, Windows 11.
-  Run log: `verify/out-headless.txt`.
+  Run log: `verify/out-headless.txt`. A later review pass added four
+  checks (arch profile, profile poking above the body bounding box,
+  profile ends farther than twice the bbox diagonal, multi-wire and
+  disconnected profile refusals through the feature path); 18/18 pass
+  on FreeCAD 1.1.0 (conda, Linux).
 - `verify/drivers/rib_driver.py` drives the real GUI command (real
   `Gui.Selection` for the body + profile pick, stubbed Qt dialogs) but
   is **UNVERIFIED as of 2026-07-18**: the build environment had no

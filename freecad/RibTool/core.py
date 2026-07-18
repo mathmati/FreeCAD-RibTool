@@ -14,14 +14,15 @@ works too (zero-length extension).
 Algorithm, all in the profile plane P with normal N:
 
 1. Section the base shape with P -> S, the body cross-section in P.
-2. Extend both profile ends along their end-edge directions by a length
-   that reaches past the body bounding box, and require each end ray to
-   hit the body (a miss here is the "does not reach the body" refusal).
+2. Extend both profile ends along their end-edge directions until each
+   ray hits body material, and stop just inside the first material it
+   meets (a miss here is the "does not reach the body" refusal).
 3. Close the extended profile into a face H on either side of the
    profile (the closing edges run just past the body bounding box), clip
-   H to the bounding-box rectangle B in P, and score each side by the
-   area of B-side body material (G.common(S)). The side with more body
-   material is where the rib grows toward.
+   H to the clip rectangle B in P (the body bounding box grown to cover
+   the profile), and score each side by the area of B-side body material
+   (G.common(S)). The side with more body material is where the rib
+   grows toward.
 4. The rib 2D region is G.cut(S): the part of the clipped closing face
    not already occupied by the body. Only region faces that touch the
    profile are kept.
@@ -96,16 +97,33 @@ def _profile_plane(wire, points, plane_normal):
     return n
 
 
-def _end_reaches_body(base_shape, point, direction):
-    """True if the profile end touches the body or its extension ray hits it."""
-    if base_shape.distToShape(Part.Vertex(point))[0] <= _TOL:
-        return True
+def _extension_into_body(base_shape, point, direction):
+    """Extension length along ``direction`` that puts the end just inside
+    the first body material the ray meets (the midpoint of the first
+    ray/body intersection span), or None when the ray misses the body.
+
+    Stopping inside the first material chunk matters: an extension that
+    overshoots far past the body drags the closing polygon through body
+    material on the wrong side of the profile and distorts the side
+    scoring, and one that stops short leaks the region sideways.
+    """
     centre = base_shape.BoundBox.Center
     length = 2.0 * (base_shape.BoundBox.DiagonalLength
                     + point.distanceToPoint(centre))
     ray = Part.makeLine(point, point + direction * length)
     common = base_shape.common(ray)
-    return sum(e.Length for e in common.Edges) > 1e-7
+    spans = []
+    for edge in common.Edges:
+        if edge.Length <= 1e-7:
+            continue
+        ts = [(vx.Point - point).dot(direction) for vx in edge.Vertexes]
+        spans.append((min(ts), max(ts)))
+    if not spans:
+        if base_shape.distToShape(Part.Vertex(point))[0] <= _TOL:
+            return 0.0  # touches the body at a point; nothing to cross
+        return None
+    t_in, t_out = min(spans)
+    return 0.5 * (t_in + t_out)
 
 
 def make_rib(base_shape, profile_wire, thickness, side="symmetric",
@@ -158,6 +176,11 @@ def make_rib(base_shape, profile_wire, thickness, side="symmetric",
                for z in (bbox.ZMin, bbox.ZMax)]
     us = [(c - points[0]).dot(u) for c in corners]
     vs = [(c - points[0]).dot(v) for c in corners]
+    # The clip rectangle must cover the profile as well as the body: a
+    # profile that pokes past the body bounding box (a rib standing on a
+    # flat plate, drawn taller than the plate) still keeps its region.
+    us += [(pt - points[0]).dot(u) for pt in points]
+    vs += [(pt - points[0]).dot(v) for pt in points]
     umin, umax, vmin, vmax = min(us), max(us), min(vs), max(vs)
     diag = bbox.DiagonalLength
 
@@ -174,13 +197,15 @@ def make_rib(base_shape, profile_wire, thickness, side="symmetric",
             "(needs at least two distinct points).")
     t_start.normalize()
     t_end.normalize()
-    for point, direction in ((points[0], t_start), (points[-1], t_end)):
-        if not _end_reaches_body(base_shape, point, direction):
-            raise RibError(
-                "RibTool: the profile does not reach the body at both "
-                "ends; extend it so both ends point into solid material.")
+    ext_start = _extension_into_body(base_shape, points[0], t_start)
+    ext_end = _extension_into_body(base_shape, points[-1], t_end)
+    if ext_start is None or ext_end is None:
+        raise RibError(
+            "RibTool: the profile does not reach the body at both "
+            "ends; extend it so both ends point into solid material.")
 
-    # B: the body bounding-box rectangle in the profile plane.
+    # B: the clip rectangle in the profile plane (body bounding box grown
+    # to cover the profile).
     b_face = Part.Face(Part.makePolygon(
         [uv(umin, vmin), uv(umax, vmin), uv(umax, vmax),
          uv(umin, vmax), uv(umin, vmin)]))
@@ -192,19 +217,23 @@ def make_rib(base_shape, profile_wire, thickness, side="symmetric",
         raise RibError(
             "RibTool: the profile plane does not intersect the body.")
 
-    # Extend the ends past the bounding box and close the region on each
-    # side of the profile; the winning side holds more body material.
-    ext = 2.0 * diag
-    q_start = points[0] + t_start * ext
-    q_end = points[-1] + t_end * ext
+    # Extend each end just into the first body material its ray meets and
+    # close the region on each side of the profile; the winning side
+    # holds more body material.
+    q_start = points[0] + t_start * ext_start
+    q_end = points[-1] + t_end * ext_end
 
     def region_on_side(v_close):
         """(clip_face G, body-area score) for closing at v = v_close."""
         polygon = ([q_start] + points + [q_end,
                    uv((q_end - points[0]).dot(u), v_close),
-                   uv((q_start - points[0]).dot(u), v_close),
-                   q_start])
-        h_face = Part.Face(Part.makePolygon(polygon))
+                   uv((q_start - points[0]).dot(u), v_close)])
+        deduped = []
+        for pt in polygon:
+            if not deduped or (pt - deduped[-1]).Length > _TOL:
+                deduped.append(pt)
+        deduped.append(deduped[0])
+        h_face = Part.Face(Part.makePolygon(deduped))
         g_face = h_face.common(b_face)
         score = sum(f.Area for f in g_face.common(section).Faces
                     if f.Area > _TOL)

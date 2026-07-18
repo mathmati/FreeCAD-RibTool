@@ -74,11 +74,26 @@ class RibFeature(object):
         shape = profile_obj.Shape
         if subnames:
             edges = [shape.getElement(name) for name in subnames]
-            return Part.Wire(edges)
-        if len(shape.Wires) == 1:
-            return shape.Wires[0]
+            try:
+                return Part.Wire(edges)
+            except Part.OCCError:
+                raise core.RibError(
+                    "RibTool: the selected profile edges do not form a "
+                    "single connected wire.")
+        wires = shape.Wires
+        if len(wires) == 1:
+            return wires[0]
+        if len(wires) > 1:
+            raise core.RibError(
+                "RibTool: the profile must be a single open wire; "
+                "the Profile object has %d wires." % len(wires))
         if shape.Edges:
-            return Part.Wire(shape.Edges)
+            try:
+                return Part.Wire(shape.Edges)
+            except Part.OCCError:
+                raise core.RibError(
+                    "RibTool: the profile edges do not form a "
+                    "single connected wire.")
         raise core.RibError(
             "RibTool: the Profile object has no wire or edges.")
 

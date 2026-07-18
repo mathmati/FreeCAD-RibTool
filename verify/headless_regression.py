@@ -1,5 +1,7 @@
 # VERIFIED 2026-07-18: 14/14 checks pass on FreeCAD 1.1.1 (1.1.1R20260414),
 # bundled Python 3.11.14, Windows 11. Run log: verify/out-headless.txt.
+# UPDATED 2026-07-18 (review pass): checks 15-18 added; 18/18 pass on
+# FreeCAD 1.1.0 (conda, Linux).
 # SPDX-License-Identifier: MIT
 """verify/headless_regression.py -- RibTool headless regression (freecadcmd).
 
@@ -7,7 +9,7 @@ Run from the repo root:
 
     freecadcmd verify/headless_regression.py
 
-Exit code 0 and a final "14/14 checks pass" line when green.
+Exit code 0 and a final "18/18 checks pass" line when green.
 
 What this is: the script the RibTool README's "Verification method" section
 describes -- it drives ``freecad.RibTool.core.make_rib`` directly (no GUI):
@@ -18,7 +20,7 @@ thickness on the expected side(s) of the profile plane. The parametric
 check builds a real ``Part::FeaturePython`` Rib object (profile from a
 Sketcher sketch) and recomputes it after a Thickness change.
 
-The 14 checks, in order (checks share one document on purpose -- they read
+The 18 checks, in order (checks share one document on purpose -- they read
 as one continuous modeling session, exactly like a user's):
 
    fixture         1      base U-bracket is one valid solid, 56000 mm3
@@ -28,6 +30,13 @@ as one continuous modeling session, exactly like a user's):
    variants        8-9    ends already touching; L-shaped 2-edge profile
    guards          10-13  closed / non-planar / misses body / bad thickness
    parametric      14     Part::FeaturePython recompute + Thickness edit
+   geometry        15-17  arch profile (both ends extend down through the
+                          plate); profile poking above the body bounding
+                          box (clip rectangle must cover the profile);
+                          profile ends farther from the body than 2 x the
+                          bbox diagonal (extension length must adapt)
+   feature guards  18     multi-wire / disconnected profiles refuse with
+                          RibError through the feature path
 """
 import os
 import sys
@@ -49,7 +58,7 @@ import Sketcher  # noqa: E402  # makes Sketcher::SketchObject creatable
 from freecad.RibTool import core  # noqa: E402
 from freecad.RibTool.feature import RibFeature  # noqa: E402
 
-EXPECTED_CHECKS = 14
+EXPECTED_CHECKS = 18
 
 _checks = []
 
@@ -272,6 +281,72 @@ def c14(fx):
            "feature volume after Thickness=6")
 
 
+# --- 15-17: extension and clipping geometry -----------------------------------
+@check("rib: arch profile (ends pointing down) fills under the arch exactly")
+def c15(fx):
+    arch = Part.Wire([
+        Part.makeLine(App.Vector(20, 20, 15), App.Vector(20, 20, 25)),
+        Part.makeLine(App.Vector(20, 20, 25), App.Vector(80, 20, 25)),
+        Part.makeLine(App.Vector(80, 20, 25), App.Vector(80, 20, 15)),
+    ])
+    result = core.make_rib(fx.base, arch, 4.0)
+    ok(result.ShapeType == "Solid" and result.isValid(), "result invalid")
+    expected = fx.BASE_VOLUME + 60.0 * 15.0 * 4.0  # 59600
+    approx(result.Volume, expected, expected * 1e-6, "fused volume")
+    bb = rib_only(fx, result).BoundBox
+    approx(bb.XMin, 20.0, 1e-6, "arch rib xmin")
+    approx(bb.XMax, 80.0, 1e-6, "arch rib xmax")
+    approx(bb.ZMin, 10.0, 1e-6, "arch rib zmin (plate top)")
+    approx(bb.ZMax, 25.0, 1e-6, "arch rib zmax")
+
+
+@check("rib: profile poking above the body bounding box keeps its region")
+def c16(fx):
+    plate = Part.makeBox(100, 40, 10)
+    arch = Part.Wire([
+        Part.makeLine(App.Vector(30, 20, 12), App.Vector(30, 20, 20)),
+        Part.makeLine(App.Vector(30, 20, 20), App.Vector(70, 20, 20)),
+        Part.makeLine(App.Vector(70, 20, 20), App.Vector(70, 20, 12)),
+    ])
+    result = core.make_rib(plate, arch, 4.0)
+    ok(result.ShapeType == "Solid" and result.isValid(), "result invalid")
+    expected = 100.0 * 40.0 * 10.0 + 40.0 * 10.0 * 4.0  # 41600
+    approx(result.Volume, expected, expected * 1e-6, "fused volume")
+    piece = result.cut(plate)
+    bb = piece.BoundBox
+    approx(bb.ZMin, 10.0, 1e-6, "plate rib zmin (plate top)")
+    approx(bb.ZMax, 20.0, 1e-6, "plate rib zmax (arch top)")
+
+
+@check("rib: profile ends farther than 2 x diag still close against the body")
+def c17(fx):
+    high = Part.Wire([
+        Part.makeLine(App.Vector(40, 20, 250), App.Vector(40, 20, 260)),
+        Part.makeLine(App.Vector(40, 20, 260), App.Vector(60, 20, 260)),
+        Part.makeLine(App.Vector(60, 20, 260), App.Vector(60, 20, 250)),
+    ])
+    result = core.make_rib(fx.base, high, 4.0)
+    ok(result.ShapeType == "Solid" and result.isValid(), "result invalid")
+    expected = fx.BASE_VOLUME + 20.0 * 250.0 * 4.0  # 76000
+    approx(result.Volume, expected, expected * 1e-6, "fused volume")
+    bb = rib_only(fx, result).BoundBox
+    approx(bb.ZMin, 10.0, 1e-6, "blade rib zmin (plate top)")
+    approx(bb.ZMax, 260.0, 1e-6, "blade rib zmax (arch top)")
+
+
+# --- 18: feature-path profile guards ------------------------------------------
+@check("guard: multi-wire and disconnected profiles refuse via the feature")
+def c18(fx):
+    e1 = Part.makeLine(App.Vector(15, 20, 25), App.Vector(40, 20, 25))
+    e2 = Part.makeLine(App.Vector(60, 20, 25), App.Vector(85, 20, 25))
+    obj = fx.doc.addObject("Part::Feature", "TwoWireProfile")
+    obj.Shape = Part.Compound([Part.Wire([e1]), Part.Wire([e2])])
+    refused(lambda: RibFeature._profile_wire(obj, []), "single open wire",
+            "two-wire profile object")
+    refused(lambda: RibFeature._profile_wire(obj, ["Edge1", "Edge2"]),
+            "connected wire", "disconnected picked edges")
+
+
 def main():
     fx = Fixture()
     passed = 0
@@ -300,5 +375,11 @@ def main():
     return 0
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+# Not guarded by __name__ == "__main__": stock freecadcmd (for example the
+# conda-forge 1.1.0 build) does not set __name__ that way, so a guarded
+# harness silently runs zero checks and still exits 0. Run unconditionally;
+# os._exit propagates the code without tripping freecadcmd's SystemExit
+# handling, and the flush beats freecadcmd's buffered stdout.
+rc = main()
+sys.stdout.flush()
+os._exit(rc)
